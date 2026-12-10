@@ -1,58 +1,74 @@
 import streamlit as st
 import pandas as pd
-import joblib
-
-# Load saved model and features
-model = joblib.load("titanic_model.pkl")
-model_features = joblib.load("model_features.pkl")
+import joblib  # Use pickle if you saved your model with pickle
 
 st.set_page_config(page_title="Titanic Predictor", page_icon="🚢")
+
 st.title("🚢 Titanic Survival Predictor")
 st.write("Enter passenger details to predict survival probability.")
 
-col1, col2 = st.columns(2)
+# 1. Load your trained model (update the filename if yours is different)
+@st.cache_resource
+def load_model():
+    return joblib.load("model.pkl")
 
-with col1:
-    pclass = st.selectbox("Passenger Class", [1, 2, 3], index=2)
-    sex = st.radio("Sex", ["male", "female"])
-    age = st.slider("Age", 0.0, 80.0, 28.0)
-    embarked = st.selectbox("Embarkation Port", ["Southampton", "Cherbourg", "Queenstown"])
+model = load_model()
 
-with col2:
-    fare = st.number_input("Fare Paid ($)", value=15.0, min_value=0.0)
-    sibsp = st.number_input("Siblings / Spouses aboard", value=0, min_value=0)
-    parch = st.number_input("Parents / Children aboard", value=0, min_value=0)
+# 2. User Inputs (matching your current app UI)
+pclass = st.selectbox("Passenger Class", [1, 2, 3], index=2)
+sex = st.radio("Sex", ["male", "female"], index=0)
+age = st.slider("Age", min_value=0.0, max_value=80.0, value=28.0, step=0.5)
+embarked_label = st.selectbox(
+    "Embarkation Port",
+    ["Southampton", "Cherbourg", "Queenstown"],
+    index=0
+)
+fare = st.number_input("Fare Paid ($)", min_value=0.0, value=15.0, step=1.0)
+sibsp = st.number_input("Siblings / Spouses aboard", min_value=0, max_value=10, value=0, step=1)
+parch = st.number_input("Parents / Children aboard", min_value=0, max_value=10, value=0, step=1)
 
-if st.button("Predict Survival", type="primary"):
-    # Replicate notebook feature engineering
-    is_alone = 1 if (sibsp == 0 and parch == 0) else 0
-    is_male = 1 if sex == "male" else 0
-    is_adult_male = 1 if (is_male and age >= 16) else 0
+# Map Embarkation Port full name to standard Titanic dataset codes ('S', 'C', 'Q')
+embarked_map = {
+    "Southampton": "S",
+    "Cherbourg": "C",
+    "Queenstown": "Q"
+}
+embarked = embarked_map[embarked_label]
 
-    input_data = {
-        'pclass': pclass,
-        'age': age,
-        'sibsp': sibsp,
-        'parch': parch,
-        'fare': fare,
-        'adult_male': is_adult_male,
-        'alone': is_alone,
-        'sex_male': sex == "male",
-        'embarked_Q': embarked == "Queenstown",
-        'embarked_S': embarked == "Southampton",
-        'who_man': (sex == "male" and age >= 16),
-        'who_woman': (sex == "female" and age >= 16)
-    }
+# 3. Predict when button is clicked
+if st.button("Predict Survival"):
+    # Build raw DataFrame using standard Titanic column names
+    raw_input = pd.DataFrame([{
+        "Pclass": pclass,
+        "Sex": sex,
+        "Age": age,
+        "SibSp": sibsp,
+        "Parch": parch,
+        "Fare": fare,
+        "Embarked": embarked
+    }])
 
-    # Filter out 'embark_town' to match the actual input features
-    features = [col for col in model_features if col != 'embark_town']
-    input_df = pd.DataFrame([input_data])[features]
+    # Check if the model is a Pipeline (handles encoding internally)
+    # or a standalone classifier (expects one-hot encoded columns)
+    if hasattr(model, "named_steps"):
+        input_df = raw_input
+    else:
+        # One-hot encode categorical columns and align to exact training columns
+        input_encoded = pd.get_dummies(raw_input)
+        if hasattr(model, "feature_names_in_"):
+            input_df = input_encoded.reindex(columns=model.feature_names_in_, fill_value=0)
+        else:
+            input_df = input_encoded
 
     prediction = model.predict(input_df)[0]
-    prob_survived = model.predict_proba(input_df)[0][1]
 
-    st.divider()
+    # Display result
     if prediction == 1:
-        st.success(f"*Survived!* Survival Chance: *{prob_survived * 100:.1f}%*")
+        st.success("🎉 Prediction: **Survived**")
     else:
-        st.error(f"*Did not survive.* Survival Chance: *{prob_survived * 100:.1f}%*")
+        st.error("💀 Prediction: **Did Not Survive**")
+
+    # Optional: Show survival probability if supported by the model
+    if hasattr(model, "predict_proba"):
+        prob = model.predict_proba(input_df)[0][1]
+        st.info(f"Survival Probability: **{prob:.1%}**")
